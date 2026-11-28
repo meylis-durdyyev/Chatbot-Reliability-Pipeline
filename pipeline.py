@@ -134,6 +134,19 @@ def hourly_report(events, target_ms):
     )
 
 
+def objective_report(hourly, objective_percent):
+    """Evaluate each model over all ingested hours using request-weighted counts."""
+    return (
+        hourly.groupBy("model")
+        .agg(F.sum("requests").alias("requests"), F.sum("on_time").alias("on_time"))
+        .withColumn("misses", F.col("requests") - F.col("on_time"))
+        .withColumn("allowed_misses", F.expr(f"(requests * {100 - objective_percent}) DIV 100"))
+        .withColumn("objective_percent", F.lit(objective_percent))
+        .withColumn("objective_met", F.col("misses") <= F.col("allowed_misses"))
+        .orderBy("model")
+    )
+
+
 def export_csv(frame, path):
     temporary = None
     try:
@@ -153,9 +166,13 @@ def main():
     parser.add_argument("batch", type=Path, help="one UTF-8 JSONL file")
     parser.add_argument("--output", type=Path, required=True, help="warehouse and report directory")
     parser.add_argument("--target-ms", type=int, default=10000)
+    parser.add_argument("--objective-percent", type=int, default=80)
     args = parser.parse_args()
     if not args.batch.is_file() or args.target_ms <= 0:
         parser.error("provide an existing JSONL file and a positive latency target")
+
+    if not 1 <= args.objective_percent <= 100:
+        parser.error("--objective-percent must be between 1 and 100")
 
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -164,7 +181,9 @@ def main():
     try:
         ingest(spark, table, args.batch.resolve())
         receipts = spark.read.format("delta").load(str(table))
-        export_csv(hourly_report(receipts, args.target_ms), output / "hourly_reliability.csv")
+        hourly = hourly_report(receipts, args.target_ms).cache()
+        export_csv(hourly, output / "hourly_reliability.csv")
+        export_csv(objective_report(hourly, args.objective_percent), output / "model_objectives.csv")
         rejected = receipts.filter(F.col("reason").isNotNull()).select("source", "reason")
         export_csv(rejected.groupBy("source", "reason").count().orderBy("source", "reason"),
                    output / "rejections.csv")

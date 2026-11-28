@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from generate import generate
-from pipeline import hourly_report, ingest, spark_session
+from pipeline import hourly_report, ingest, objective_report, spark_session
 
 
 def main():
@@ -41,6 +41,12 @@ def main():
             assert reasons == {"conflicts with accepted request", "invalid latency",
                                "malformed JSON or invalid field type"}
             assert receipts.count() == 14
+            objectives = {row.model: row for row in objective_report(
+                hourly_report(receipts, 10000), 80
+            ).collect()}
+            small = objectives["llama-small"]
+            assert (small.requests, small.on_time, small.misses, small.allowed_misses) == (9, 4, 5, 1)
+            assert not small.objective_met
             print("Verified baseline, late arrival, incident, quarantined events, and replay.")
     finally:
         spark.stop()
