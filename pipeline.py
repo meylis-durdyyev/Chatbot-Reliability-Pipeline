@@ -8,6 +8,8 @@ from tempfile import NamedTemporaryFile
 from delta import DeltaTable, configure_spark_with_delta_pip
 from pyspark.sql import SparkSession, Window, functions as F
 
+ROOT = Path(__file__).resolve().parent
+
 FIELDS = ("request_id", "started_at", "model", "latency_ms", "outcome")
 EVENT_SCHEMA = """
 request_id STRING, started_at STRING, model STRING,
@@ -25,8 +27,8 @@ def spark_session():
         .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
         .config("spark.sql.session.timeZone", "UTC")
         .config("spark.sql.shuffle.partitions", os.environ.get("CHATBOT_SHUFFLE_PARTITIONS", "8"))
-        .config("spark.jars.ivy", os.environ.get("CHATBOT_IVY_DIR", ".ivy2"))
-        .config("spark.jars.repositories", "https://repo.maven.apache.org/maven2")
+        .config("spark.jars.ivy", str(Path(os.environ.get("CHATBOT_IVY_DIR", ".ivy2")).resolve()))
+        .config("spark.jars.ivySettings", str(ROOT / "config" / "ivysettings.xml"))
     )
     spark = configure_spark_with_delta_pip(builder).getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
